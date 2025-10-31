@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>OCR & Barcode WebApp</title>
+  <style>
+    body {
+      background-color: #121212;
+      color: #e0e0e0;
+      font-family: 'Segoe UI', sans-serif;
+      margin: 0;
+      padding: 0;
+    }
+    header {
+      text-align: center;
+      padding: 20px;
+      background-color: #1e1e1e;
+      border-bottom: 1px solid #333;
+    }
+    h1 { margin: 0; }
+    .menu { text-align: center; margin: 20px 0; }
+    .menu button {
+      margin: 0 10px; padding: 10px 20px; border: none; border-radius:6px;
+      background: #333; color: white; cursor: pointer;
+    }
+    .menu button.active { background: #4caf50; }
+    .section { display: none; max-width: 900px; margin: auto; padding: 20px; }
+    input, button, select { padding: 10px; margin: 5px 0; border-radius: 5px; border: none; }
+    input { width: 100%; max-width: 400px; }
+    canvas { display: block; margin: 10px auto; border: 1px solid #555; }
+    table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+    th, td { border: 1px solid #555; padding: 8px; text-align: center; }
+    #output, #barcodeList { margin-top: 10px; max-height: 250px; overflow-y: auto; }
+    #deleteModal { display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(0,0,0,0.5); z-index:1000; }
+    #deleteModal .modal-content {
+      background:#222; padding:20px; border-radius:8px; max-width:350px; margin:100px auto; text-align:center; color:#fff;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.3);
+    }
+    #deleteModal input { width:95%; margin-top:8px; background:#333; color:#fff; border:1px solid #444; }
+    #deleteModal button { margin:0 5px; padding:8px 18px; font-size:1em; border-radius:5px; border:none; margin-top:10px; cursor:pointer; }
+    #deleteModal #deleteOk {background:#d32f2f;color:#fff;} #deleteModal #deleteCancel {background:#555;color:#fff;}
+    #deleteModal #deleteMsg {color:#ffb300;margin-top:8px;}
+    .project-controls { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+    .small { padding:6px 8px; font-size:0.9em; }
+  </style>
+
+  <!-- Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4.0.2/dist/tesseract.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.18.6/umd/index.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/docx@8.3.0/build/index.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body>
+
+<header>
+  <h1>📷 OCR & Barcode Scanner App</h1>
+</header>
+
+<div class="menu">
+  <button onclick="showSection('ocr', this)" class="active">🔤 Scan Gambar ke Teks</button>
+  <button onclick="showSection('barcode', this)">📦 Scan Barcode</button>
+</div>
+
+<!-- OCR -->
+<div class="section" id="ocr" style="display: block;">
+  <h2>🔤 Scan Gambar ke Teks (OCR)</h2>
+  <canvas id="ocrCanvas" width="400" height="200"></canvas>
+  <input type="file" id="ocrImage" accept="image/*" />
+  <button onclick="runOCR()">Extract Teks</button>
+  <div id="output"></div>
+</div>
+
+<!-- Barcode -->
+<div class="section" id="barcode">
+  <h2>📦 Scan Barcode (Gambar & Scanner)</h2>
+
+  <!-- Project controls -->
+  <div class="project-controls">
+    <label for="projectSelect">Project:</label>
+    <select id="projectSelect"></select>
+    <input type="text" id="projectNameInput" placeholder="Nama Project baru..." style="max-width:220px;" />
+    <button class="small" onclick="saveProjectAs()">Save As</button>
+    <button class="small" onclick="saveProject()">Save</button>
+    <button class="small" onclick="mergeToProject()">Merge/Append</button>
+    <button class="small" onclick="exportCurrentProject()">Export</button>
+    <input type="file" id="importProjectFile" accept=".json" style="display:none" onchange="handleImportFile(this.files)">
+    <button class="small" onclick="document.getElementById('importProjectFile').click()">Import</button>
+    <button class="small" onclick="deleteProject()" style="background:#d32f2f;color:#fff;">Delete</button>
+    <label style="margin-left:auto"><input type="checkbox" id="autosaveToggle" /> Autosave</label>
+  </div>
+
+  <!-- Gambar -->
+  <h3>📷 Dari Gambar</h3>
+  <canvas id="barcodeCanvas" width="400" height="200"></canvas>
+  <input type="file" id="barcodeImgInput" accept="image/*" />
+  <button onclick="scanBarcodeImage()">Scan & Simpan</button>
+
+  <!-- Single Product Label (shared) -->
+  <div style="margin-top:8px;">
+    <input type="text" id="productLabel" placeholder="Nama/Merek Barang" style="max-width:420px;" />
+  </div>
+
+  <!-- Scanner -->
+  <h3>🖨️ Dari Scanner Otomatis</h3>
+  <input type="text" id="barcodeInput" placeholder="Scan barcode disini..." autofocus />
+  <!-- productLabel is shared, no separate barcodeLabel input -->
+
+  <!-- Hasil -->
+  <h3>📋 Hasil Scan</h3>
+  <input type="text" id="searchFilter" placeholder="Cari kode/label..." oninput="renderTable()" />
+  <button onclick="clearData()">🗑️ Hapus Data</button>
+  <button onclick="clearView()">Clear View</button>
+  <button onclick="exportPDF()">⬇️ Export PDF</button>
+  <button onclick="exportToXLS()">Export XLS</button>
+  <button onclick="exportToTxt()">Export TXT</button>
+  <button onclick="exportToTxtVertical()">Export TXT (Vertikal)</button>
+  <button onclick="exportProject()">Export Project (All Data)</button>
+  <button onclick="resetAllData()" style="background:#d32f2f;color:#fff;">Reset Semua Data</button>
+  <div id="barcodeList"></div>
+</div>
+
+<!-- Modal Hapus -->
+<div id="deleteModal">
+  <div class="modal-content">
+    <h3>Hapus Data Barcode</h3>
+    <input type="text" id="deleteInput" placeholder="Nama/label barang..." />
+    <div style="margin-top:15px;">
+      <button onclick="confirmDelete()" id="deleteOk">OK</button>
+      <button onclick="closeDeleteModal()" id="deleteCancel">Batal</button>
+    </div>
+    <div id="deleteMsg"></div>
+  </div>
+</div>
+
+<script>
+  // Navigation
+  function showSection(id, btn) {
+    document.querySelectorAll('.section').forEach(s => s.style.display = 'none');
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'block';
+    document.querySelectorAll('.menu button').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+  }
+
+  // Paste to canvas
+  function handlePaste(canvasId) {
+    document.addEventListener('paste', (e) => {
+      if (!e.clipboardData) return;
+      const items = e.clipboardData.items;
+      for (const item of items) {
+        if (item.type && item.type.includes('image')) {
+          const file = item.getAsFile();
+          drawFileToCanvas(file, canvasId);
+        }
+      }
+    });
+  }
+  handlePaste('ocrCanvas');
+  handlePaste('barcodeCanvas');
+
+  // draw file to canvas
+  function drawFileToCanvas(file, canvasId) {
+    if (!file) return;
+    const reader = new FileReader();
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const img = new Image();
+    reader.onload = (ev) => {
+      img.onload = () => {
+        const maxW = 1200;
+        const scale = Math.min(1, maxW / img.width);
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // file inputs
+  const ocrImageInput = document.getElementById('ocrImage');
+  if (ocrImageInput) {
+    ocrImageInput.addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      drawFileToCanvas(file, 'ocrCanvas');
+      e.target.value = '';
+    });
+  }
+  const barcodeImgInput = document.getElementById('barcodeImgInput');
+  if (barcodeImgInput) {
+    barcodeImgInput.addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      drawFileToCanvas(file, 'barcodeCanvas');
+      e.target.value = '';
+    });
+  }
+
+  // OCR (simpler recognize with fallback)
+  async function runOCR() {
+    const canvas = document.getElementById('ocrCanvas');
+    const output = document.getElementById('output');
+    if (!canvas || !output) return;
+    output.innerText = 'Memproses...';
+    try {
+      const ctx = canvas.getContext('2d');
+      const pixels = ctx.getImageData(0,0,Math.max(1,canvas.width), Math.max(1,canvas.height)).data;
+      let any = false;
+      for (let i=0;i<pixels.length;i+=4) {
+        if (pixels[i+3] !== 0) { any = true; break; }
+      }
+      if (!any) { output.innerText = 'Silakan masukkan atau paste gambar terlebih dahulu.'; return; }
+    } catch (err) { /* ignore */ }
+
+    try {
+      const opts = { logger: m => { if (m.status && m.progress !== undefined) output.innerText = `${m.status} - ${Math.round(m.progress*100)}%`; } };
+      let res;
+      try { res = await Tesseract.recognize(canvas, 'eng', opts); }
+      catch (e) { res = await Tesseract.recognize(canvas.toDataURL(), 'eng', opts); }
+      const text = res && res.data && res.data.text ? res.data.text.trim() : '';
+      output.innerText = text || 'Teks tidak terbaca.';
+    } catch (err) {
+      console.error('OCR error:', err);
+      output.innerText = 'Terjadi kesalahan saat OCR.';
+      alert('OCR gagal: ' + (err && err.message ? err.message : err));
+    }
+  }
+
+  // data view
+  let data = JSON.parse(localStorage.getItem('barcodeData') || '[]');
+
+  // single shared label input
+  const productLabelEl = document.getElementById('productLabel');
+  // persist lastUsedLabel in-memory and optionally could persist to localStorage if desired
+  let lastUsedLabel = productLabelEl && productLabelEl.value.trim() ? productLabelEl.value.trim() : '';
+
+  if (productLabelEl) {
+    productLabelEl.addEventListener('input', () => {
+      lastUsedLabel = productLabelEl.value.trim();
+    });
+  }
+
+  // PROJECT STORAGE (localStorage)
+  const PROJECTS_KEY = 'barcodeProjects';
+  function loadAllProjects() {
+    const raw = localStorage.getItem(PROJECTS_KEY);
+    if (!raw) return {};
+    try { const parsed = JSON.parse(raw); if (parsed && typeof parsed === 'object') return parsed; }
+    catch (err) { console.error('barcodeProjects corrupt, resetting', err); }
+    localStorage.removeItem(PROJECTS_KEY);
+    return {};
+  }
+  function saveAllProjects(obj) {
+    try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(obj)); }
+    catch (err) { console.error('Failed to save projects:', err); alert('Gagal menyimpan project. localStorage mungkin penuh.'); }
+  }
+  function listProjectNames() { return Object.keys(loadAllProjects()).sort((a,b) => a.localeCompare(b)); }
+
+  function renderProjectDropdown() {
+    const sel = document.getElementById('projectSelect'); if(!sel) return;
+    const names = listProjectNames(); sel.innerHTML = '';
+    const emptyOpt = document.createElement('option'); emptyOpt.value=''; emptyOpt.text='-- Pilih Project --'; sel.appendChild(emptyOpt);
+    const projects = loadAllProjects();
+    names.forEach(n => { const opt = document.createElement('option'); opt.value=n; opt.text = `${n} (${(projects[n].items||[]).length})`; sel.appendChild(opt); });
+    const newOpt = document.createElement('option'); newOpt.value='__new__'; newOpt.text='-- Buat Project Baru --'; sel.appendChild(newOpt);
+  }
+  renderProjectDropdown();
+
+  function saveProjectAs() {
+    const nameInput = document.getElementById('projectNameInput');
+    let name = nameInput && nameInput.value ? nameInput.value.trim() : '';
+    if (!name) name = (prompt('Masukkan nama project baru:')||'').trim();
+    if (!name) { alert('Nama project dibatalkan/kosong.'); return; }
+    const projects = loadAllProjects(); const key = name;
+    if (projects[key] && !confirm('Project sudah ada. Timpa project "'+key+'"?')) return;
+    projects[key] = { createdAt: projects[key]?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString(), items: JSON.parse(JSON.stringify(data||[])) };
+    saveAllProjects(projects); renderProjectDropdown();
+    const sel = document.getElementById('projectSelect'); if (sel) sel.value = key;
+    // Clear current view after saving as requested
+    data = []; localStorage.setItem('barcodeData', JSON.stringify(data)); renderTable();
+    if (nameInput) nameInput.value = '';
+    alert('Project tersimpan: ' + key + '\nTabel telah dikosongkan untuk project baru.');
+  }
+
+  function saveProject() {
+    const sel = document.getElementById('projectSelect'); if (!sel) { alert('Dropdown project tidak ditemukan'); return; }
+    let key = sel.value; if (!key) { alert('Pilih project terlebih dahulu (atau gunakan Save As)'); return; }
+    if (key === '__new__') { saveProjectAs(); return; }
+    const projects = loadAllProjects();
+    projects[key] = { createdAt: projects[key]?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString(), items: JSON.parse(JSON.stringify(data||[])) };
+    saveAllProjects(projects); renderProjectDropdown(); alert('Project disimpan: ' + key);
+  }
+
+  function loadProject(name) {
+    const projects = loadAllProjects(); if (!projects[name]) { alert('Project tidak ditemukan'); return; }
+    if (!confirm('Muat project "'+name+'" dan menggantikan data saat ini?')) return;
+    data = JSON.parse(JSON.stringify(projects[name].items || [])); localStorage.setItem('barcodeData', JSON.stringify(data)); renderTable(); alert('Project "'+name+'" dimuat');
+  }
+
+  function mergeToProject() {
+    const sel = document.getElementById('projectSelect'); const key = sel ? sel.value : null;
+    if (!key || key === '__new__') { alert('Pilih project yang ingin digabung'); return; }
+    const projects = loadAllProjects(); if (!projects[key]) { alert('Project tidak ditemukan'); return; }
+    const existing = projects[key].items || []; const valuesSet = new Set(existing.map(it=>it.value)); const toAppend=[];
+    (data||[]).forEach(it=>{ if (!valuesSet.has(it.value)) { valuesSet.add(it.value); toAppend.push(it); } });
+    projects[key].items = existing.concat(toAppend); projects[key].updatedAt = new Date().toISOString(); saveAllProjects(projects); renderProjectDropdown();
+    alert(`Ditambahkan ${toAppend.length} item ke project "${key}"`);
+  }
+
+  function deleteProject() {
+    const sel = document.getElementById('projectSelect'); const key = sel ? sel.value : null;
+    if (!key) { alert('Pilih project untuk dihapus'); return; } if (!confirm('Hapus project "'+key+'"? Tindakan ini permanen')) return;
+    const projects = loadAllProjects(); delete projects[key]; saveAllProjects(projects); renderProjectDropdown(); alert('Project dihapus');
+  }
+
+  function exportCurrentProject() {
+    const sel = document.getElementById('projectSelect'); const key = sel ? sel.value : null;
+    if (!key) { alert('Pilih project untuk diexport'); return; }
+    const projects = loadAllProjects(); if (!projects[key]) { alert('Project tidak ditemukan'); return; }
+    const blob = new Blob([JSON.stringify(projects[key], null, 2)], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `project-${key.replace(/\s+/g,'_')}.json`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(a.href);
+  }
+
+  function handleImportFile(files) { if (!files || !files[0]) return; importProjectFile(files[0]); document.getElementById('importProjectFile').value = ''; }
+  function importProjectFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        const parsed = JSON.parse(e.target.result);
+        let name = file.name.replace(/\.[^/.]+$/, "");
+        const projects = loadAllProjects();
+        if (Array.isArray(parsed)) {
+          if (projects[name] && !confirm('Project "'+name+'" ada. Timpa?')) return;
+          projects[name] = { createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), items: parsed };
+        } else if (parsed && parsed.items) {
+          if (projects[name] && !confirm('Project "'+name+'" ada. Timpa?')) return;
+          projects[name] = parsed; projects[name].updatedAt = new Date().toISOString();
+        } else { alert('Format file import tidak dikenali'); return; }
+        saveAllProjects(projects); renderProjectDropdown(); alert('Import sukses: ' + name);
+      } catch (err) { alert('Gagal membaca file import: ' + (err && err.message)); }
+    };
+    reader.readAsText(file);
+  }
+
+  const projectSelectEl = document.getElementById('projectSelect');
+  if (projectSelectEl) {
+    projectSelectEl.addEventListener('change', function(e) {
+      const v = e.target.value;
+      if (v === '__new__') {
+        data = []; localStorage.setItem('barcodeData', JSON.stringify(data)); renderTable();
+        const pn = document.getElementById('projectNameInput'); if (pn) pn.focus(); return;
+      }
+      if (!v) return;
+      if (confirm('Muat project "'+v+'"? (Akan menggantikan data saat ini)')) loadProject(v);
+    });
+  }
+
+  // SCAN FROM IMAGE (uses shared productLabel)
+  async function scanBarcodeImage() {
+    const canvas = document.getElementById('barcodeCanvas');
+    if (!canvas) { alert('Canvas barcode tidak ditemukan'); return; }
+    const ctx = canvas.getContext('2d');
+    const imgData = ctx.getImageData(0,0,canvas.width||1, canvas.height||1);
+    const hasContent = imgData.data.some((v, idx) => (idx%4===3) ? v!==0 : false);
+    if (!hasContent) { alert('Silakan masukkan gambar barcode terlebih dahulu (paste atau pilih file).'); return; }
+
+    // label value from shared input (fallback lastUsedLabel or 'Tanpa Label')
+    let label = (productLabelEl && productLabelEl.value.trim()) ? productLabelEl.value.trim() : (lastUsedLabel || 'Tanpa Label');
+    try {
+      if (typeof ZXing === 'undefined') { alert('ZXing library belum dimuat.'); return; }
+      const source = new ZXing.HTMLCanvasElementLuminanceSource(canvas);
+      const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source));
+      const reader = new ZXing.MultiFormatReader();
+      const result = reader.decode(bitmap);
+      const value = result.getText();
+      // update lastUsedLabel from productLabelEl if user typed it
+      if (productLabelEl && productLabelEl.value.trim()) lastUsedLabel = productLabelEl.value.trim();
+      addScannedItem(label, value);
+      // Do not clear productLabelEl so user can continue scanning same product
+    } catch (err) {
+      console.error(err);
+      alert("❌ Barcode tidak dikenali atau error: " + (err && err.message ? err.message : 'unknown'));
+    }
+  }
+
+  // KEYBOARD SCAN handler (uses shared productLabel)
+  const barcodeInputEl = document.getElementById('barcodeInput');
+  if (barcodeInputEl) {
+    barcodeInputEl.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && this.value.trim()) {
+        const value = this.value.trim();
+        let label = (productLabelEl && productLabelEl.value.trim()) ? productLabelEl.value.trim() : (lastUsedLabel || 'Tanpa Label');
+        if (productLabelEl && productLabelEl.value.trim()) lastUsedLabel = productLabelEl.value.trim();
+        addScannedItem(label, value);
+        this.value = '';
+      }
+    });
+  }
+
+  // addScannedItem (dedupe)
+  function addScannedItem(label, value) {
+    if (!value) return;
+    label = label && label.trim() ? label.trim() : (lastUsedLabel || 'Tanpa Label');
+    lastUsedLabel = label;
+    if (!data.find(d => d.value === value)) {
+      const item = { label: label, value, time: new Date().toLocaleTimeString() };
+      data.push(item); localStorage.setItem('barcodeData', JSON.stringify(data)); renderTable();
+      // autosave
+      const autosave = document.getElementById('autosaveToggle') ? document.getElementById('autosaveToggle').checked : false;
+      const sel = document.getElementById('projectSelect') ? document.getElementById('projectSelect').value : null;
+      if (autosave && sel && sel !== '__new__') {
+        const projects = loadAllProjects();
+        projects[sel] = projects[sel] || { createdAt:new Date().toISOString(), items:[] };
+        projects[sel].items = JSON.parse(JSON.stringify(data));
+        projects[sel].updatedAt = new Date().toISOString();
+        saveAllProjects(projects); renderProjectDropdown();
+      }
+    } else { alert('Barcode sudah ada!'); }
+  }
+
+  // escapeHtml
+  function escapeHtml(unsafe) {
+    return (unsafe + '').replace(/[&<>"'`=\/]/g, function(s) {
+      return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','/':'&#x2F;','`':'&#x60;','=':'&#x3D;' }[s];
+    });
+  }
+
+  // renderTable and delete handling
+  function renderTable() {
+    const filterEl = document.getElementById('searchFilter'); const filter = filterEl ? filterEl.value.toLowerCase() : '';
+    const rows = []; rows.push('<table><tr><th>No</th><th>No Produk</th><th>Label</th><th>Barcode</th><th>Waktu</th><th>Hapus</th></tr>');
+    const labelCounter = {}; const filtered = (data||[]).filter(d => (d.label||'').toLowerCase().includes(filter) || (d.value||'').includes(filter));
+    filtered.forEach((d,i) => {
+      const labelKey = d.label || '';
+      if (!labelCounter[labelKey]) labelCounter[labelKey] = 1; else labelCounter[labelKey]++;
+      rows.push(`<tr>
+        <td>${i+1}</td>
+        <td>${labelCounter[labelKey]}</td>
+        <td>${escapeHtml(d.label)}</td>
+        <td>${escapeHtml(d.value)}</td>
+        <td>${escapeHtml(d.time)}</td>
+        <td><button class="btn-delete" data-sn="${encodeURIComponent(d.value)}">Hapus</button></td>
+      </tr>`);
+    });
+    rows.push('</table>');
+    const container = document.getElementById('barcodeList'); if (container) container.innerHTML = rows.join('');
+    if (container) {
+      const deleteButtons = container.querySelectorAll('.btn-delete');
+      deleteButtons.forEach(btn => {
+        if (btn._hasDeleteHandler) return; btn._hasDeleteHandler = true;
+        btn.addEventListener('click', function() {
+          try {
+            const sn = decodeURIComponent(this.dataset.sn);
+            if (confirm(`Yakin ingin menghapus kode: ${sn}?`)) {
+              data = (data||[]).filter(d => d.value !== sn); localStorage.setItem('barcodeData', JSON.stringify(data)); renderTable();
+            }
+          } catch (err) { console.error('Error saat menghapus:', err); alert('Terjadi kesalahan saat menghapus item.'); }
+        });
+      });
+    }
+  }
+
+  function deleteBarcode(snEncoded) {
+    try {
+      const sn = decodeURIComponent(snEncoded);
+      if (confirm(`Yakin ingin menghapus kode: ${sn}?`)) {
+        data = (data||[]).filter(d => d.value !== sn); localStorage.setItem('barcodeData', JSON.stringify(data)); renderTable();
+      }
+    } catch (err) { console.error('deleteBarcode error:', err); }
+  }
+
+  function clearView() { if (!confirm('Kosongkan tampilan (data saat ini akan hilang dari view, tapi project tersimpan tidak akan terpengaruh)?')) return; data=[]; localStorage.setItem('barcodeData', JSON.stringify(data)); renderTable(); }
+
+  function clearData() {
+    const input = document.getElementById('deleteInput'); const msg = document.getElementById('deleteMsg');
+    if (input) input.value=''; if (msg) msg.innerText=''; const modal = document.getElementById('deleteModal'); if (modal) { modal.style.display='block'; const delInput = document.getElementById('deleteInput'); if (delInput) delInput.focus(); }
+  }
+
+  function closeDeleteModal() { const modal = document.getElementById('deleteModal'); if (modal) modal.style.display = 'none'; }
+
+  function confirmDelete() {
+    const nameEl = document.getElementById('deleteInput'); const msg = document.getElementById('deleteMsg');
+    const name = nameEl ? nameEl.value.trim() : '';
+    if (!name) { if (msg) msg.innerText = 'Nama produk/label wajib diisi!'; return; }
+    const before = (data||[]).length; data = (data||[]).filter(d => d.label.toLowerCase() !== name.toLowerCase()); const after = (data||[]).length;
+    if (after === before) { if (msg) msg.innerText = 'Data dengan nama tersebut tidak ditemukan!'; return; }
+    localStorage.setItem('barcodeData', JSON.stringify(data)); renderTable(); closeDeleteModal();
+  }
+
+  // export functions (unchanged)
+  function exportPDF() {
+    const { jsPDF } = window.jspdf; const doc = new jsPDF(); let y = 10;
+    doc.setFontSize(14); doc.text("Hasil Scan Barcode", 10, y); y += 10;
+    const grouped = {}; (data||[]).forEach(d => { if (!grouped[d.label]) grouped[d.label]=[]; grouped[d.label].push(d.value); });
+    doc.setFontSize(12);
+    for (const label in grouped) {
+      const codes = grouped[label]; const line = codes.join(","); const wrappedLines = doc.splitTextToSize(line, 180);
+      if (y > 270) { doc.addPage(); y = 10; } doc.text(label, 10, y); y += 8;
+      wrappedLines.forEach((wrappedLine) => { if (y > 270) { doc.addPage(); y = 10; } doc.text(wrappedLine, 10, y); y += 8; });
+      y += 4;
+    }
+    doc.save("hasil_barcode.pdf");
+  }
+
+  function exportToXLS() {
+    if (typeof XLSX === 'undefined') { const script = document.createElement('script'); script.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; script.onload = exportToXLS; document.body.appendChild(script); return; }
+    const ws_data = [["No","No Produk","Label","Barcode","Waktu"]]; const labelCounter={};
+    (data||[]).forEach((d,i)=>{ if (!labelCounter[d.label]) labelCounter[d.label]=1; else labelCounter[d.label]++; ws_data.push([i+1,labelCounter[d.label],d.label,d.value,d.time]); });
+    const ws = XLSX.utils.aoa_to_sheet(ws_data); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Barcode"); XLSX.writeFile(wb, "hasil_barcode.xlsx");
+  }
+
+  function exportToTxt() {
+    let text=""; const grouped={}; (data||[]).forEach(d => { if (!grouped[d.label]) grouped[d.label]=[]; grouped[d.label].push(d.value); });
+    for (const [namaProduk, serialNumbers] of Object.entries(grouped)) { text += `${namaProduk}\n${serialNumbers.join(",")}\n\n`; }
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" }); downloadBlob(blob, 'hasil.txt');
+  }
+  function exportToTxtVertical() {
+    let text=""; const grouped={}; (data||[]).forEach(d => { if (!grouped[d.label]) grouped[d.label]=[]; grouped[d.label].push(d.value); });
+    for (const [namaProduk, serialNumbers] of Object.entries(grouped)) { text += `${namaProduk}\n${serialNumbers.join("\n")}\n\n`; }
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" }); downloadBlob(blob, 'hasil_vertical.txt');
+  }
+
+  function exportProject() { const projects = loadAllProjects(); const blob = new Blob([JSON.stringify(projects, null, 2)], { type: "application/json" }); downloadBlob(blob, 'projects-all.json'); }
+  function downloadBlob(blob, filename) { const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url); }
+
+  function resetAllData() { if(confirm('Yakin ingin menghapus SEMUA data? Tindakan ini tidak dapat dibatalkan!')) { data = []; localStorage.setItem('barcodeData', JSON.stringify(data)); renderTable(); } }
+
+  // init
+  renderTable(); renderProjectDropdown();
+</script>
+
+</body>
+</html>
